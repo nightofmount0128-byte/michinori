@@ -1,11 +1,43 @@
-const C='michinori-app',F=['./','manifest.webmanifest','icons/icon-192.png','icons/icon-512.png'];
-self.addEventListener('install',e=>{e.waitUntil(caches.open(C).then(c=>c.addAll(F)).then(()=>self.skipWaiting()))});
-self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
-self.addEventListener('fetch',e=>{const u=new URL(e.request.url),base=new URL(self.registration.scope);
-  if(u.origin!==base.origin||!u.pathname.startsWith(base.pathname))return;
-  if(e.request.method==='POST'&&u.pathname.endsWith('/share')){e.respondWith((async()=>{try{const d=await e.request.formData(),c=await caches.open('michinori-share');let i=0;for(const f of d.getAll('files'))if(f&&f.size!=null)await c.put(new URL('shared-'+Date.now()+'-'+(i++),base).href,new Response(f,{headers:{'content-type':f.type||'','x-name':encodeURIComponent(f.name||'photo.jpg')}}))}catch(x){}return Response.redirect(new URL('./?shared=1',base).href,303)})());return}
-  if(e.request.method!=='GET')return;
-  const key=e.request.mode==='navigate'?base.href:e.request;
-  // まず保存済みの版で開き、裏で新しい版を取りに行く
-  e.respondWith((async()=>{const c=await caches.open(C),hit=await c.match(key),net=fetch(e.request.mode==='navigate'?base.href:e.request,{cache:'no-cache'}).then(async r=>{if(r.ok)await c.put(key,r.clone());return r});
-    if(hit){e.waitUntil(net.catch(()=>{}));return hit}return net})())});
+// 家計簿 PWA service worker
+// アプリを更新したら、この番号を上げてください（例：v2 → v3）
+const CACHE = "kakeibo-v2";
+const ASSETS = [
+  "./",
+  "./index.html",
+  "./manifest.webmanifest",
+  "./icons/icon-192.png",
+  "./icons/icon-512.png",
+  "./icons/icon-maskable-512.png",
+  "./icons/apple-touch-icon.png"
+];
+
+self.addEventListener("install", e => {
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+});
+
+self.addEventListener("activate", e => {
+  e.waitUntil(
+    caches.keys()
+      .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+      .then(() => self.clients.claim())
+  );
+});
+
+// まず保存済みのファイルで即表示し、つながっていれば裏で新しい版に入れ替える
+self.addEventListener("fetch", e => {
+  const req = e.request;
+  if (req.method !== "GET" || new URL(req.url).origin !== location.origin) return;
+  const key = req.mode === "navigate" ? "./index.html" : req;
+  e.respondWith(
+    caches.open(CACHE).then(async cache => {
+      const hit = await cache.match(key, { ignoreSearch: true });
+      const net = fetch(req).then(res => {
+        if (res && res.ok) cache.put(key, res.clone());
+        return res;
+      }).catch(() => null);
+      if (hit) { e.waitUntil(net); return hit; }
+      const res = await net;
+      return res || new Response("オフラインのため開けませんでした", { status: 503, headers: { "Content-Type": "text/plain; charset=utf-8" } });
+    })
+  );
+});
